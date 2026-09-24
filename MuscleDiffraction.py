@@ -376,15 +376,18 @@ class MuscleStack(fiber_stack):
     def __init__(self,*args,**kwargs):
         super().__init__(*args,**kwargs)
 
-    def proc_equators(self,equator_box,qi_label = 'axial',qj_label='radial'):
-        #Compute equatorial fits on entire stack
+    def proc_equators_meridionals(self,equator_box,meridional_box,qi_label = 'axial',qj_label='radial'):
         for fiber in self:
             AreaData = MuscleAreaData(values = fiber.saxs_image,detector = fiber.saxs_detector)
+            #Equatorial fits on entire stack
             fiber.equator = AreaData.proc_box(equator_box)
+            #Meridionals on entire stack
+            fiber.meridional = AreaData.proc_box(meridional_box)
 
         self.d10 = [cfactor/fiber.equator.peaks['10']['m1'] for fiber in self]
         self.IR = [fiber.equator.peaks['11']['Area']/fiber.equator.peaks['10']['Area'] for fiber in self]
         self.Area10 = [fiber.equator.peaks['10']['Area'] for fiber in self]
+
 
     def merge(self,d10min=34,d10max=42,IRmin = 0 , IRmax = 1,Area10min = 0,Area10max = 10,remove = True):
         if remove:
@@ -431,6 +434,12 @@ class MuscleStack(fiber_stack):
 
         equatorgrp['IR'] = self.IR
 
+        meridionalgrp = h5grp.create_group('meridional')
+        meridionalgrp['signals'] = self.getSubAttribute(Attribute='meridional',SubAttribute='filtered_values',exclude=exclude)
+        meridionalgrp['values'] = self.getSubAttribute(Attribute='meridional',SubAttribute='values',exclude=exclude)
+        meridionalgrp['backgrounds'] = self.getSubAttribute(Attribute='meridional',SubAttribute='background',exclude=exclude)
+        meridionalgrp['q(angstrom-1)'] = self[0].meridional.q
+        meridionalgrp['d(nm)'] = cfactor/self[0].meridional.q
 
         h5grp['beamstop'] = self.getAttribute(Attribute='beamstop_intensity',exclude=exclude)
 
