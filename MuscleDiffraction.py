@@ -301,7 +301,7 @@ class MuscleAreaData():
             self.background = background
 
 
-    def proc_box(self,box):
+    def proc_box(self,box,peaks=None,delta = 0.5):
         """
             example box:
 
@@ -347,19 +347,25 @@ class MuscleAreaData():
         else:
             LineData = boxAreaData.Reduce2LineData(reduce_direction = box['reduce_direction'])
             LineData.BackgroundRemoval(monotonic(LineData.q,LineData.values))
-        for key in box['peaks'].keys():
-            peak = box['peaks'][key]
-            bounds = [(0,1),(qi*peak['relative_qmin'],qi*peak['relative_qmax']),(peak['absolute_smin'],peak['absolute_smax']) ] #bounds on single gaussian fit
-            bool = np.logical_and(LineData.q>=qi*peak['relative_qmin'],LineData.q<=qi*peak['relative_qmax'])
-            LineData.FitSingleGaussian(LineData.q[bool],LineData.filtered_values[bool],label = key,maxiter = 1000,bounds = bounds) #initial fits
-            LineData.peaks[key]['smin'] = peak['absolute_smin']
-            LineData.peaks[key]['smax'] = peak['absolute_smax']
+
+        if peaks:
+            #if peaks is provided, use that as initial input to update method. Use case is time-resolved data.
+            LineData.peaks = peaks
+        else:
+            #no peaks provided, so make initial guess from anew
+            for key in box['peaks'].keys():
+                peak = box['peaks'][key]
+                bounds = [(0,1),(qi*peak['relative_qmin'],qi*peak['relative_qmax']),(peak['absolute_smin'],peak['absolute_smax']) ] #bounds on single gaussian fit
+                bool = np.logical_and(LineData.q>=qi*peak['relative_qmin'],LineData.q<=qi*peak['relative_qmax'])
+                LineData.FitSingleGaussian(LineData.q[bool],LineData.filtered_values[bool],label = key,maxiter = 1000,bounds = bounds) #initial fits
+                LineData.peaks[key]['smin'] = peak['absolute_smin']
+                LineData.peaks[key]['smax'] = peak['absolute_smax']
 
         for update_keys in box['update_keys']:
             if box['update_method'] == 'NGaussian':
-                LineData.NGaussianFitKeys(update_keys,maxiter=1000,delta = 0.5) 
+                LineData.NGaussianFitKeys(update_keys,maxiter=1000,delta = delta) 
             elif box['update_method'] == 'NGaussianCluster':
-                LineData.FitClusterWithGaussians(update_keys,maxiter=1000)
+                LineData.FitClusterWithGaussians(update_keys,maxiter=1000,delta = delta)
             else:
                 print('Update method not recognized')
         
@@ -377,17 +383,36 @@ class MuscleStack(fiber_stack):
         super().__init__(*args,**kwargs)
 
     def proc_equators_meridionals(self,equator_box,meridional_box,qi_label = 'axial',qj_label='radial'):
-        for fiber in self:
-            AreaData = MuscleAreaData(values = fiber.saxs_image,detector = fiber.saxs_detector)
-            #Equatorial fits on entire stack
-            fiber.equator = AreaData.proc_box(equator_box)
-            #Meridionals on entire stack
-            fiber.meridional = AreaData.proc_box(meridional_box)
-
+        # for fiber in self:
+        #     AreaData = MuscleAreaData(values = fiber.saxs_image,detector = fiber.saxs_detector)
+        #     #Equatorial fits on entire stack
+        #     fiber.equator = AreaData.proc_box(equator_box)
+        #     #Meridionals on entire stack
+        #     fiber.meridional = AreaData.proc_box(meridional_box)
+        self.proc_boxes([equator_box,meridional_box])
         self.d10 = [cfactor/fiber.equator.peaks['10']['m1'] for fiber in self]
         self.IR = [fiber.equator.peaks['11']['Area']/fiber.equator.peaks['10']['Area'] for fiber in self]
         self.Area10 = [fiber.equator.peaks['10']['Area'] for fiber in self]
 
+    def proc_boxes(self,boxes):
+        for fiber in self:
+            AreaData = MuscleAreaData(values = fiber.saxs_image,detector = fiber.saxs_detector)
+            for box in boxes:
+                setattr(fiber,box['label'],AreaData.proc_box(box))
+
+    def proc_boxes_time_resolved(self,boxes,delta = 0.5):
+        #stack is ordered by time so proc box and use output as input for new timepoint
+        oldfiber = self[0]
+        AreaData = MuscleAreaData(values = oldfiber.saxs_image,detector = oldfiber.saxs_detector)
+        for box in boxes:
+            setattr(oldfiber,box['label'],AreaData.proc_box(box,delta = delta))
+
+        for fiber in self:
+            AreaData = MuscleAreaData(values = fiber.saxs_image,detector = fiber.saxs_detector)
+            for box in boxes:
+                LineData = AreaData.proc_box(box,getattr(oldfiber,box['label']).peaks,delta = delta)
+                setattr(fiber,box['label'],LineData)
+            oldfiber = fiber.copy()
 
     def merge(self,d10min=34,d10max=42,IRmin = 0 , IRmax = 1,Area10min = 0,Area10max = 10,remove = True):
         if remove:
@@ -413,7 +438,26 @@ class MuscleStack(fiber_stack):
                           beamstop_intensity = beamstop_intensity)
         return self.merged,int(sum(self.include))
 
+    def packLineData_h5(self,attr,h5grp,exclude=False):
+        if attr in h5grp.keys():
+            del h5grp[attr]
+        grp = h5grp.create_group(attr)
+        grp['signals'] = self.getSubAttribute(Attribute=attr,SubAttribute='filtered_values',exclude=exclude)
+        grp['values'] = self.getSubAttribute(Attribute=attr,SubAttribute='values',exclude=exclude)
+        grp['backgrounds'] = self.getSubAttribute(Attribute=attr,SubAttribute='background',exclude=exclude)
+        grp['fits'] = self.getSubAttribute(Attribute=attr,SubAttribute='fitted_values',exclude=exclude)
+        grp['q(angstrom-1)'] = getattr(self[0],attr).q
+        grp['d(nm)'] = cfactor/getattr(self[0],attr).q
+
+        peaks = self.getSubAttribute(Attribute=attr,SubAttribute='peaks',exclude=exclude)
+        for key in peaks[0].keys():
+            grp['peaks/'+key+'/dspacing(nm)'] = [cfactor/peak[key]['m1'] for peak in peaks]
+            grp['peaks/'+key+'/area(count nm-1)'] = [peak[key]['Area']/cfactor for peak in peaks]
+            grp['peaks/'+key+'/sigma(nm-1)']      = [peak[key]['m2']/cfactor for peak in peaks]
+
+
     def packh5(self,h5grp,exclude = False):
+        #to-do, packLineData_h5
         #packs stack data into h5 file
         equatorgrp = h5grp.create_group('equator')
         equatorgrp['signals'] = self.getSubAttribute(Attribute='equator',SubAttribute='filtered_values',exclude=exclude)
@@ -442,6 +486,7 @@ class MuscleStack(fiber_stack):
         meridionalgrp['d(nm)'] = cfactor/self[0].meridional.q
 
         h5grp['beamstop'] = self.getAttribute(Attribute='beamstop_intensity',exclude=exclude)
+        h5grp['phi'] = self.getAttribute(Attribute='phi',exclude=exclude)
 
         if self[0].saxs_image is not None:
             saxsgrp = h5grp.create_group('saxs_data')

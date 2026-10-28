@@ -162,13 +162,13 @@ class fiber_data():
     Container to hold all relevent information about one saxs/waxs data acquisition
     """
 
-    def __init__(self,saxs = [None,None],waxs = [None,None],beamstop_intensity = None):
+    def __init__(self,saxs = [None,None],waxs = [None,None],beamstop_intensity = None,phi = None):
         self.saxs_image = saxs[0] #np array
         self.saxs_detector = saxs[1] #see detector class
         self.waxs_image = waxs[0]
         self.waxs_detector = waxs[1]
         self.beamstop_intensity = beamstop_intensity
-
+        self.phi = phi
 
 
     def __str__(self):
@@ -187,9 +187,15 @@ class fiber_data():
         new_image = fiber_image(image = image,
                                 mask = det.mask,
                                 centeri = det.centeri,
-                                centerj = det.centerj)
-        out = new_image.RotateAndApplySymmetry() #Returns only the +/+ quadrant since all four are identical. Use quadrant_unfold to recreate full image
-
+                                centerj = det.centerj,
+                                align_threshold = align_threshold)
+        if self.phi:
+            new_image.phi = self.phi
+            align = 'manual' #Returns only the +/+ quadrant since all four are identical. Use quadrant_unfold to recreate full image
+        else:
+            align = 'auto'
+        out = new_image.RotateAndApplySymmetry(align = align)
+        self.phi = new_image.phi
         new_detector = detector(
                             detector_name = 'virtual',
                             distance = det.distance,
@@ -212,6 +218,7 @@ class fiber_data():
 
     def packh5(self,h5grp):
         h5grp['beamstop'] = self.beamstop_intensity
+        h5grp['phi'] = self.phi
         if self.saxs_image is not None:
             saxsgrp = h5grp.create_group('saxs_data')
             saxsgrp['data'] = self.saxs_image
@@ -222,6 +229,9 @@ class fiber_data():
             waxsgrp['data'] = self.waxs_image
             waxsgrp['qi'] = self.waxs_detector.qi
             waxsgrp['qj'] = self.waxs_detector.qj
+
+    def copy(self):
+        return deepcopy(self)
 
 class fiber_stack(list):
     """
