@@ -4,7 +4,7 @@ from copy import deepcopy
 from scipy.ndimage import gaussian_filter1d
 from .background_fits import monotonic
 from .FiberDiffraction import fiber_stack,fiber_data,fiber_image
-
+from .compression_options import compression_options
 
 cfactor = 2*3.14159/10#1/nm to 1/angstroms
 
@@ -414,7 +414,7 @@ class MuscleStack(fiber_stack):
                 setattr(fiber,box['label'],LineData)
             oldfiber = fiber.copy()
 
-    def merge(self,d10min=34,d10max=42,IRmin = 0 , IRmax = 1,Area10min = 0,Area10max = 10,remove = True):
+    def merge(self,d10min=34,d10max=42,IRmin = 0 , IRmax = 1,Area10min = 0,Area10max = 10,remove_index = [], remove = True):
         if remove:
             self.AndInclude([ d10>d10min for d10 in self.d10])
             self.AndInclude([ d10<d10max for d10 in self.d10])
@@ -422,25 +422,32 @@ class MuscleStack(fiber_stack):
             self.AndInclude([ IR<IRmax for IR in self.IR])
             self.AndInclude([ Area10>Area10min for Area10 in self.Area10])
             self.AndInclude([ Area10<Area10max for Area10 in self.Area10])
+            for index in remove_index:
+                self.include[index] = False
+            if not any(self.include):
+                print('None left after exclusion criterion. Now blindly merging all images')
+                remove = False
 
         if self[0].saxs_image is not None:
-            saxs_merged = np.mean(self.getAttribute('saxs_image',exclude = True),axis = 0)
+            saxs_merged = np.mean(self.getAttribute('saxs_image',exclude = remove),axis = 0)
         else:
             saxs_merged = None
         if self[0].waxs_image is not None:
-            waxs_merged = np.mean(self.getAttribute('waxs_image',exclude = True),axis = 0)
+            waxs_merged = np.mean(self.getAttribute('waxs_image',exclude = remove),axis = 0)
         else:
             waxs_merged = None
-        beamstop_intensity = np.mean(self.getAttribute('beamstop_intensity',exclude=True))
+        beamstop_intensity = np.mean(self.getAttribute('beamstop_intensity',exclude=remove))
 
         self.merged = fiber_data(saxs = [saxs_merged,self[0].saxs_detector],
                           waxs = [waxs_merged,self[0].waxs_detector],
                           beamstop_intensity = beamstop_intensity)
+        self.merged.phi = 0
         return self.merged,int(sum(self.include))
 
     def packLineData_h5(self,attr,h5grp,exclude=False):
         if attr in h5grp.keys():
             del h5grp[attr]
+
         grp = h5grp.create_group(attr)
         grp['signals'] = self.getSubAttribute(Attribute=attr,SubAttribute='filtered_values',exclude=exclude)
         grp['values'] = self.getSubAttribute(Attribute=attr,SubAttribute='values',exclude=exclude)
@@ -456,8 +463,7 @@ class MuscleStack(fiber_stack):
             grp['peaks/'+key+'/sigma(nm-1)']      = [peak[key]['m2']/cfactor for peak in peaks]
 
 
-    def packh5(self,h5grp,exclude = False):
-        #to-do, packLineData_h5
+    def packh5(self,h5grp,exclude = False,compression=None):
         #packs stack data into h5 file
         equatorgrp = h5grp.create_group('equator')
         equatorgrp['signals'] = self.getSubAttribute(Attribute='equator',SubAttribute='filtered_values',exclude=exclude)
@@ -488,13 +494,28 @@ class MuscleStack(fiber_stack):
         h5grp['beamstop'] = self.getAttribute(Attribute='beamstop_intensity',exclude=exclude)
         h5grp['phi'] = self.getAttribute(Attribute='phi',exclude=exclude)
 
+
         if self[0].saxs_image is not None:
             saxsgrp = h5grp.create_group('saxs_data')
-            saxsgrp['data'] = self.getAttribute(Attribute='saxs_image',exclude=exclude)
+            # saxsgrp['data'] = self.getAttribute(Attribute='saxs_image',exclude=exclude)
+            saxsgrp.create_dataset('data',data =  self.getAttribute(Attribute='saxs_image',exclude=exclude),**compression_options)
             saxsgrp['qi'] = self[0].saxs_detector.qi
+            saxsgrp['qi_label'] = self[0].saxs_detector.qi_label
+
             saxsgrp['qj'] = self[0].saxs_detector.qj
+            saxsgrp['qj_label'] = self[0].saxs_detector.qj_label
+
+            saxsgrp['detector_distance'] = self[0].saxs_detector.distance
+            saxsgrp['wavelength'] = self[0].saxs_detector.wavelength
+
         if self[0].waxs_image is not None:
             waxsgrp = h5grp.create_group('waxs_data')
-            waxsgrp['data'] = self.getAttribute(Attribute='waxs_image',exclude=exclude)
+            waxsgrp.create_dataset('data',data =  self.getAttribute(Attribute='saxs_image',exclude=exclude),**compression_options)
             waxsgrp['qi'] = self[0].waxs_detector.qi
+            waxsgrp['qi_label'] = self[0].waxs_detector.qi_label
+
             waxsgrp['qj'] = self[0].waxs_detector.qj
+            waxsgrp['qj_label'] = self[0].waxs_detector.qj_label
+
+            waxsgrp['detector_distance'] = self[0].waxs_detector.distance
+            waxsgrp['wavelength'] = self[0].waxs_detector.wavelength
