@@ -1,5 +1,8 @@
 import json
 import numpy as np
+
+
+#detector class based on pyFAI json outputs
 class detector():
 	def __init__(self,json_fn = None,detector_name = None,distance = None,wavelength= None,shape = None,centeri=None,dqi = None,centerj=None,dqj = None,mask = None,qi_label = 'i',qj_label='j'):
 		if json_fn is not None:
@@ -11,12 +14,12 @@ class detector():
 			# print('Setting detector config from manual entry')
 			self.detector_name = detector_name #i.e 'Pilatus_1M'
 			self.distance = distance #meters
-			self.wavelength = wavelength #meters
+			self.wavelength = wavelength #angstroms
 			self.shape = shape
 			self.centeri = centeri #pixel shape
 			self.centerj = centerj #pixel shape
-			self.dqi = dqi #1/A
-			self.dqj = dqj #1/A
+			self.dqi = dqi #pixel size in meters
+			self.dqj = dqj #pixel size in meters
 			self.qi_label = qi_label
 			self.qj_label = qj_label
 		self.mask = mask
@@ -25,10 +28,12 @@ class detector():
 	def __str__(self):
 		print("Detector: {}".format(self.detector_name))
 		print("distance: {} meters".format(self.distance))
-		print("wavelength: {} meters".format(self.wavelength))
+		print("wavelength: {} angstroms".format(self.wavelength))
 		print("image shape: {} ".format(self.shape))
 		print("centeri: {}".format(self.centeri))
 		print("centerj: {}".format(self.centerj))
+		print("Axis 0 label: {}".format(self.qi_label))
+		print("Axis 1 label: {}".format(self.qj_label))
 		return super().__str__()
 
 	def init_from_json(self,json_fn):

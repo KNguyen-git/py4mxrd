@@ -426,6 +426,7 @@ class MuscleStack(fiber_stack):
                 self.include[index] = False
             if not any(self.include):
                 print('None left after exclusion criterion. Now blindly merging all images')
+                self.include = [True]*len(self.include)
                 remove = False
 
         if self[0].saxs_image is not None:
